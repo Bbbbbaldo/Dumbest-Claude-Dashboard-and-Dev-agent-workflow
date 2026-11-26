@@ -111,7 +111,10 @@ corregge `leggiSessioni()` / `ultimaAttivita()` in `server.mjs`.
 
 ## Progetti seguiti
 
-Il menu "Tutti i progetti ▾" in alto sceglie quali progetti seguire. Con una scelta:
+Il menu "Tutti i progetti ▾" in alto sceglie quali progetti seguire: spunta uno o più progetti, oppure "solo"
+per seguirne uno con un clic. Nell'elenco ci sono i progetti con sessioni aperte, quelli in `repos` della config e
+quelli aggiunti dal menu: da "Usati di recente con Claude Code" (letti da `~/.claude/projects`) o scrivendo un
+percorso qualsiasi dentro un repo git. ✕ toglie un progetto aggiunto. Con una scelta:
 
 - il cruscotto mostra solo quei progetti, e i contatori contano solo le loro sessioni;
 - l'app manda notifiche, badge e voci di menu solo per le loro sessioni e chat;
@@ -122,7 +125,8 @@ Una sessione singola si silenzia con 🔔 sulla sua scheda (clic di nuovo per ri
 l'app non manda notifiche né badge per lei. Nel menu dei progetti c'è anche "Notifiche solo per le sessioni dei
 task", per ignorare le sessioni non legate a un'issue.
 
-La scelta sta in `dati/preferenze.json` (`GET`/`POST /api/preferenze`: `seguiti`, `null` = tutti; `silenziate`; `soloTask`).
+La scelta sta in `dati/preferenze.json` (`GET`/`POST /api/preferenze`: `seguiti`, `null` = tutti; `silenziate`; `soloTask`; `aggiungi` e `rimuovi`
+per i progetti aggiunti).
 
 ## Modifiche di un task
 

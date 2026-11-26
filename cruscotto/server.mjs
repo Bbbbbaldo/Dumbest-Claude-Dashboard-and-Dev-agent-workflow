@@ -314,6 +314,80 @@ async function conflittiTask(radice, wt, base, prGithub) {
 
 const haConflitti = (c) => !!(c && (c.github || c.inCorso || c.conBase?.length || c.conTask?.length));
 
+// ---------------------------------------------------------------- progetti usati con Claude Code
+
+// Prima cartella di lavoro registrata in un transcript (le prime righe bastano).
+async function primaCwd(file) {
+  const fh = await open(file, 'r').catch(() => null);
+  if (!fh) return null;
+  try {
+    const buf = Buffer.alloc(256 * 1024);
+    const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+    const m = buf.toString('utf8', 0, bytesRead).match(/"cwd":"((?:[^"\\]|\\.)*)"/);
+    return m ? JSON.parse(`"${m[1]}"`) : null;
+  } catch { return null; } finally { await fh.close(); }
+}
+
+// Ricostruisce il percorso dal nome di una cartella di ~/.claude/projects, dove ogni carattere non
+// alfanumerico è diventato '-' (/Users/me/Projects/mio-app → -Users-me-Projects-mio-app). Il nome è
+// ambiguo: si prova ogni divisione controllando che le cartelle esistano. null se non si ritrova.
+async function percorsoDaCartella(nome) {
+  const parti = nome.replace(/^-/, '').split('-');
+  const esiste = (p) => stat(p).then((s) => s.isDirectory(), () => false);
+  async function cerca(i, attuale) {
+    if (i === parti.length) return attuale;
+    // '--x' nel nome = '/.x' nel percorso (cartelle nascoste come .claude)
+    const punto = parti[i] === '' && i + 1 < parti.length;
+    const da = punto ? i + 1 : i;
+    for (let j = parti.length; j > da; j--) {
+      for (const sep of ['-', '_', '.', ' ']) {
+        if (j - da === 1 && sep !== '-') continue;
+        const comp = (punto ? '.' : '') + parti.slice(da, j).join(sep);
+        const p = path.join(attuale, comp);
+        if (await esiste(p)) {
+          const r = await cerca(j, p);
+          if (r) return r;
+        }
+      }
+    }
+    return null;
+  }
+  return cerca(0, '/');
+}
+
+// Repo in cui hai usato Claude Code: dal transcript più recente di ogni cartella di ~/.claude/projects
+// (o, se i transcript sono stati ripuliti, dal nome della cartella), con la data dell'ultimo uso.
+// Si rilegge ogni 10 minuti.
+async function progettiRecenti() {
+  const { valore } = await memo('recenti', 10 * 60 * 1000, async () => {
+    const base = path.join(CLAUDE, 'projects');
+    const cartelle = await readdir(base, { withFileTypes: true }).catch(() => []);
+    const trovati = new Map();
+    for (const d of cartelle) {
+      if (!d.isDirectory()) continue;
+      const cart = path.join(base, d.name);
+      let ultimo = null;
+      for (const f of await readdir(cart).catch(() => [])) {
+        if (!f.endsWith('.jsonl')) continue;
+        const st = await stat(path.join(cart, f)).catch(() => null);
+        if (st && (!ultimo || st.mtimeMs > ultimo.t)) ultimo = { f, t: st.mtimeMs };
+      }
+      let cwd = ultimo ? await primaCwd(path.join(cart, ultimo.f)) : null;
+      if (!cwd) {
+        cwd = await percorsoDaCartella(d.name).catch(() => null);
+        const st = await stat(cart).catch(() => null);
+        ultimo = { t: st?.mtimeMs || 0 };
+      }
+      const git = cwd ? await infoGit(cwd).catch(() => null) : null;
+      if (git?.radice && (trovati.get(git.radice) || 0) < ultimo.t) trovati.set(git.radice, ultimo.t);
+    }
+    return [...trovati]
+      .map(([radice, t]) => ({ radice, nome: path.basename(radice), ultimoUso: new Date(t).toISOString() }))
+      .sort((a, b) => b.ultimoUso.localeCompare(a.ultimoUso));
+  });
+  return valore || [];
+}
+
 // ---------------------------------------------------------------- github
 
 async function datiGithub(radice, slug, cfg) {
@@ -453,6 +527,8 @@ async function costruisciStato() {
 
   const radici = new Set(cfg.repos.map(espandi));
   for (const s of sessioni) if (s.repo) radici.add(s.repo);
+  const aggiunti = new Set(preferenze.progettiAggiunti || []);
+  for (const r of aggiunti) radici.add(r);
   for (const n of nascosti) radici.delete(n);
 
   // Progetti seguiti (scelti dalla pagina): con un filtro si mostrano e si contano solo quelli,
@@ -460,8 +536,14 @@ async function costruisciStato() {
   const seguiti = preferenze.seguiti ? new Set(preferenze.seguiti) : null;
   if (seguiti) for (const r of seguiti) if (!nascosti.has(r)) radici.add(r);
   const progetti = [...radici]
-    .map((r) => ({ radice: r, nome: path.basename(r), sessioni: sessioni.filter((s) => s.repo === r).length, seguito: !seguiti || seguiti.has(r) }))
+    .map((r) => ({
+      radice: r, nome: path.basename(r), sessioni: sessioni.filter((s) => s.repo === r).length,
+      seguito: !seguiti || seguiti.has(r), aggiunto: aggiunti.has(r),
+    }))
     .sort((a, b) => a.nome.localeCompare(b.nome));
+  // suggerimenti per il selettore: progetti usati con Claude Code che non sono già nell'elenco
+  const noti = new Set(progetti.map((p) => p.radice));
+  const altriProgetti = (await progettiRecenti()).filter((p) => !noti.has(p.radice) && !nascosti.has(p.radice)).slice(0, 25);
   // una sessione senza repo (per esempio in un worktree già cancellato) appartiene al progetto che contiene la sua cartella
   const radiceDaPercorso = (cwd) => progetti.find((p) => cwd === p.radice || String(cwd).startsWith(p.radice + '/'))?.radice;
   const seguita = (s) => !seguiti || (s.repo && !nascosti.has(s.repo) ? seguiti.has(s.repo) : seguiti.has(radiceDaPercorso(s.cwd)));
@@ -654,6 +736,7 @@ async function costruisciStato() {
     conflitti,
     progetti,
     seguiti: preferenze.seguiti,
+    altriProgetti,
     silenziate: preferenze.silenziate || [],
     soloTask: !!preferenze.soloTask,
     fuoriFiltro: sessioni.length - visibili.length,
@@ -822,13 +905,15 @@ const collettore = new Collettore({
   fileToken: process.env.CRUSCOTTO_TOKEN_FILE || path.join(HOME, '.config', 'cruscotto-claude', 'token'),
 });
 await collettore.carica();
+progettiRecenti().catch(() => {});
 
 // Preferenze della pagina. seguiti = null: tutti i progetti; altrimenti le radici dei repo seguiti.
 const FILE_PREFERENZE = path.join(QUI, 'dati', 'preferenze.json');
-let preferenze = { seguiti: null, silenziate: [], soloTask: false };
+let preferenze = { seguiti: null, silenziate: [], soloTask: false, progettiAggiunti: [] };
 try { preferenze = { ...preferenze, ...JSON.parse(await readFile(FILE_PREFERENZE, 'utf8')) }; } catch {}
 
-// Si aggiornano solo le chiavi presenti: seguiti, silenziate (id di sessione), soloTask.
+// Si aggiornano solo le chiavi presenti: seguiti, silenziate (id di sessione), soloTask,
+// aggiungi (percorso di un progetto da mostrare sempre), rimuovi (radice di un progetto aggiunto).
 async function salvaPreferenze(nuove) {
   if (!nuove || typeof nuove !== 'object') throw new Error('preferenze non valide');
   const p = { ...preferenze };
@@ -845,6 +930,26 @@ async function salvaPreferenze(nuove) {
       throw new Error('silenziate: elenco di id di sessione');
     }
     p.silenziate = [...new Set(s)].slice(-200);
+  }
+  if ('aggiungi' in nuove) {
+    // un progetto qualsiasi, anche senza sessioni aperte: si salva la radice del repo
+    const grezzo = nuove.aggiungi;
+    if (typeof grezzo !== 'string' || !grezzo.trim() || grezzo.length > 1000) throw new Error('aggiungi: serve un percorso');
+    const percorso = path.resolve(espandi(grezzo.trim()));
+    if (!path.isAbsolute(espandi(grezzo.trim()))) throw new Error('serve un percorso completo, per esempio ~/Projects/nome');
+    const git = await infoGit(percorso);
+    if (!git?.radice) throw new Error(`${grezzo.trim()}: non è una cartella di un repo git`);
+    p.progettiAggiunti = [...new Set([...(p.progettiAggiunti || []), git.radice])].slice(-100);
+    if (p.seguiti) p.seguiti = [...new Set([...p.seguiti, git.radice])];
+  }
+  if ('rimuovi' in nuove) {
+    const r = nuove.rimuovi;
+    if (typeof r !== 'string') throw new Error('rimuovi: serve la radice del progetto');
+    p.progettiAggiunti = (p.progettiAggiunti || []).filter((x) => x !== r);
+    if (p.seguiti) {
+      p.seguiti = p.seguiti.filter((x) => x !== r);
+      if (!p.seguiti.length) p.seguiti = null;
+    }
   }
   if ('soloTask' in nuove) {
     if (typeof nuove.soloTask !== 'boolean') throw new Error('soloTask: true o false');

@@ -104,6 +104,16 @@ td.n { white-space: nowrap; width: 1%; }
 #progetti-lista label .muted { margin-left: auto; font-size: 11.5px; }
 #progetti-lista hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
 #progetti-lista .nota { font-size: 11.5px; padding: 4px 6px 0; }
+#progetti-lista { min-width: 340px; }
+#progetti-lista .riga-pr { display: flex; align-items: center; gap: 4px; }
+#progetti-lista .riga-pr > label { flex: 1; min-width: 0; }
+#progetti-lista .riga-pr > .nome-altro { flex: 1; min-width: 0; padding: 4px 6px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#progetti-lista .mini { font-size: 11px; padding: 1px 7px; }
+#progetti-lista .sotto { font-size: 11.5px; font-weight: 600; color: var(--muted); padding: 2px 6px 4px; }
+#progetti-lista form { display: flex; gap: 6px; padding: 6px 6px 2px; }
+#progetti-lista form input { flex: 1; min-width: 0; font: inherit; font-size: 12.5px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--text); }
+#progetti-lista .pr-errore { color: var(--bad); font-size: 12px; padding: 2px 6px; }
+#progetti-lista .pr-errore:empty { display: none; }
 .sess .campana { padding: 0 5px; font-size: 12px; line-height: 1.4; border-color: transparent; background: transparent; }
 .sess .campana:hover { border-color: var(--line); }
 .sess.silenziata { opacity: .7; }
@@ -394,39 +404,68 @@ function renderProgetti(d, forza = false) {
   if (tutti) delete box.dataset.filtro; else box.dataset.filtro = '1';
   if (box.open && !forza) return; // non ridisegnare mentre si sceglie
   const fuori = d.fuoriFiltro ? `<span class="muted">${d.fuoriFiltro} sessioni escluse</span>` : '';
+  const riga = (p) => `<div class="riga-pr">
+      <label title="${esc(p.radice)}"><input type="checkbox" data-radice="${esc(p.radice)}" ${!tutti && p.seguito ? 'checked' : ''}>
+        ${esc(p.nome)}<span class="muted">${p.sessioni ? `${p.sessioni} sessioni` : ''}</span></label>
+      <button class="mini" data-solo="${esc(p.radice)}" title="Segui solo ${esc(p.nome)}">solo</button>
+      ${p.aggiunto ? `<button class="mini" data-rimuovi="${esc(p.radice)}" title="Togli ${esc(p.nome)} dall'elenco">✕</button>` : ''}
+    </div>`;
+  const altri = (d.altriProgetti || []).map((p) => `<div class="riga-pr">
+      <span class="nome-altro" title="${esc(p.radice)}">${esc(p.nome)} <span class="muted">${fa(p.ultimoUso)}</span></span>
+      <button class="mini" data-aggiungi="${esc(p.radice)}">+ aggiungi</button>
+    </div>`).join('');
   document.getElementById('progetti-lista').innerHTML = `
     <label><input type="checkbox" data-tutti ${tutti ? 'checked' : ''}> <b>Tutti i progetti</b>${tutti ? '' : fuori}</label>
     <hr>
-    ${d.progetti.map((p) => `<label><input type="checkbox" data-radice="${esc(p.radice)}" ${!tutti && p.seguito ? 'checked' : ''}>
-      ${esc(p.nome)}<span class="muted">${p.sessioni ? `${p.sessioni} sessioni` : ''}</span></label>`).join('')}
+    ${d.progetti.map(riga).join('') || '<div class="muted nota">Nessun progetto: aggiungine uno qui sotto.</div>'}
     <div class="muted nota">Con una scelta, il cruscotto mostra solo questi progetti e l'app notifica solo le loro sessioni e chat.</div>
+    <hr>
+    <div class="sotto">Aggiungi un progetto</div>
+    ${altri ? `<div class="muted nota" style="padding-top:0">Usati di recente con Claude Code:</div>${altri}` : ''}
+    <form id="pr-aggiungi"><input name="percorso" placeholder="~/Projects/altro-progetto" autocomplete="off" spellcheck="false"><button>Aggiungi</button></form>
+    <div class="pr-errore"></div>
     <hr>
     <label><input type="checkbox" data-solo-task ${d.soloTask ? 'checked' : ''}> Notifiche solo per le sessioni dei task (con un'issue)</label>
     <div class="muted nota">Una sessione singola si silenzia con 🔔 sulla sua scheda.</div>`;
 }
 
-document.getElementById('progetti-lista').addEventListener('change', async (e) => {
+// Salva una preferenza dal selettore e lo ridisegna aperto; gli errori restano nel selettore.
+async function cambiaProgetti(corpo) {
   const lista = document.getElementById('progetti-lista');
-  if (e.target.hasAttribute('data-solo-task')) {
-    try { await post('/api/preferenze', { soloTask: e.target.checked }); await aggiorna(); } catch (err) {
-      document.getElementById('ora').textContent = 'errore: ' + err.message;
-    }
-    return;
-  }
-  let seguiti;
-  if (e.target.hasAttribute('data-tutti')) {
-    seguiti = null;
-  } else {
-    seguiti = [...lista.querySelectorAll('input[data-radice]:checked')].map((x) => x.dataset.radice);
-    if (!seguiti.length) seguiti = null;
-  }
   try {
-    await post('/api/preferenze', { seguiti });
+    await post('/api/preferenze', corpo);
     await aggiorna();
     if (ultimoStato) renderProgetti(ultimoStato, true);
+    return true;
   } catch (err) {
-    document.getElementById('ora').textContent = 'errore: ' + err.message;
+    const el = lista.querySelector('.pr-errore');
+    if (el) el.textContent = err.message; else document.getElementById('ora').textContent = 'errore: ' + err.message;
+    return false;
   }
+}
+
+document.getElementById('progetti-lista').addEventListener('change', async (e) => {
+  const lista = document.getElementById('progetti-lista');
+  if (e.target.hasAttribute('data-solo-task')) return cambiaProgetti({ soloTask: e.target.checked });
+  if (e.target.hasAttribute('data-tutti')) return cambiaProgetti({ seguiti: null });
+  if (!e.target.hasAttribute('data-radice')) return;
+  const seguiti = [...lista.querySelectorAll('input[data-radice]:checked')].map((x) => x.dataset.radice);
+  return cambiaProgetti({ seguiti: seguiti.length ? seguiti : null });
+});
+
+document.getElementById('progetti-lista').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-solo], [data-aggiungi], [data-rimuovi]');
+  if (!b) return;
+  e.preventDefault();
+  if (b.dataset.solo) cambiaProgetti({ seguiti: [b.dataset.solo] });
+  else if (b.dataset.aggiungi) cambiaProgetti({ aggiungi: b.dataset.aggiungi });
+  else cambiaProgetti({ rimuovi: b.dataset.rimuovi });
+});
+
+document.getElementById('progetti-lista').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const campo = e.target.elements.percorso;
+  if (campo.value.trim()) await cambiaProgetti({ aggiungi: campo.value.trim() });
 });
 
 document.addEventListener('click', async (e) => {
