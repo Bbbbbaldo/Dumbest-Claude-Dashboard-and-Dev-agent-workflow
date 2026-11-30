@@ -555,7 +555,7 @@ async function costruisciStato() {
     const repo = {
       radice, nome: path.basename(radice), github: slug, githubUrl: slug ? `https://github.com/${slug}` : null,
       piani: [], altreSessioni: [], issueFuoriPiano: [], prFuoriPiano: [], errore: null, letto: null,
-      comandoAvvio: comandoPer(cfg, radice),
+      comandoAvvio: await comandoPer(cfg, radice),
     };
     let dati = null;
     if (slug) {
@@ -837,7 +837,35 @@ async function diffPr(repo, n, piano) {
 
 // ---------------------------------------------------------------- avvio di una sessione
 
-const comandoPer = (cfg, radice) => cfg.comandoAvvio[radice] || cfg.comandoAvvio[path.basename(radice)] || null;
+// Comando di avvio di un task. Dal config (per percorso o per nome della cartella; "" o null = nessun bottone);
+// altrimenti, se nel progetto /task esiste (skill di progetto o plugin flusso-agenti abilitato), quello predefinito
+// (comandoAvvioPredefinito in config; null lo spegne).
+const COMANDO_PREDEFINITO = 'claude --worktree issue-{n} "/task {n}"';
+
+async function usaIlFlusso(radice) {
+  const { valore } = await memo(`flusso:${radice}`, 60000, async () => {
+    if (await stat(path.join(radice, '.claude', 'skills', 'task', 'SKILL.md')).then(() => true, () => false)) return true;
+    // stesso ordine di Claude Code: impostazioni locali del progetto, del progetto, dell'utente
+    for (const file of [
+      path.join(radice, '.claude', 'settings.local.json'),
+      path.join(radice, '.claude', 'settings.json'),
+      path.join(CLAUDE, 'settings.json'),
+    ]) {
+      const plugin = await readFile(file, 'utf8').then((s) => JSON.parse(s).enabledPlugins || {}, () => ({}));
+      const voce = Object.entries(plugin).find(([k]) => k.startsWith('flusso-agenti@'));
+      if (voce) return voce[1] === true;
+    }
+    return false;
+  });
+  return !!valore;
+}
+
+async function comandoPer(cfg, radice) {
+  const daConfig = cfg.comandoAvvio[radice] ?? cfg.comandoAvvio[path.basename(radice)];
+  if (daConfig !== undefined) return daConfig || null;
+  if (cfg.comandoAvvioPredefinito === null) return null;
+  return (await usaIlFlusso(radice)) ? (cfg.comandoAvvioPredefinito || COMANDO_PREDEFINITO) : null;
+}
 const virgolette = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const avviiRecenti = new Map();
 
@@ -853,8 +881,8 @@ async function avviaSessione({ repo, numero }) {
   const n = Number(numero);
   if (!Number.isInteger(n) || n <= 0 || n > 1e7) return [400, 'numero issue non valido'];
   if (typeof repo !== 'string' || !path.isAbsolute(repo)) return [400, 'repo non valido'];
-  const modello = comandoPer(cfg, repo);
-  if (!modello) return [400, `nessun comandoAvvio in config per ${path.basename(repo)}`];
+  const modello = await comandoPer(cfg, repo);
+  if (!modello) return [400, `nessun comando di avvio per ${path.basename(repo)}: abilita il plugin flusso-agenti nel progetto o aggiungilo a comandoAvvio in config`];
   const git = await infoGit(repo);
   if (!git || git.radice !== repo) return [400, 'il percorso non è la radice di un repo git'];
 

@@ -106,7 +106,9 @@ corregge `leggiSessioni()` / `ultimaAttivita()` in `server.mjs`.
 - `nascondiRepo`: progetti da non mostrare mai.
 - `prefissiPiano`, `minTaskPiano`: cosa rende una PR un piano.
 - `comandoAvvio`: per nome cartella o percorso del repo (`{n}` = numero issue). Sui task non fatti e senza sessione
-  compaiono "▶ Avvia sessione" e "copia comando".
+  compaiono "▶ Avvia sessione" e "copia comando". Senza una voce, un progetto che usa il flusso (plugin
+  `flusso-agenti` abilitato, o skill `task` nel progetto) usa `comandoAvvioPredefinito`
+  (default `claude --worktree issue-{n} "/task {n}"`; `null` lo spegne). `""` o `null` per un repo: nessun bottone.
 - `terminale`: `"Terminal"` (default) o `"iTerm"`, dove si apre la sessione avviata dal cruscotto.
 
 ## Progetti seguiti
