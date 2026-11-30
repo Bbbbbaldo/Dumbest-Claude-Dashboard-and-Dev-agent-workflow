@@ -100,13 +100,15 @@ Se il problema fuori perimetro **blocca** il task, fermati: commenta l'issue
 
 ## 6. Revisione
 
-Lancia il subagente `revisore` con il numero della PR e dell'issue. Se
+Lancia il subagente `flusso-agenti:revisore` (o `revisore`, se il progetto ne ha uno suo in `.claude/agents/`)
+con il numero della PR e dell'issue. Se
 l'esito è DA CORREGGERE: correggi i 🔴, valuta i 🟡, nuovo commit, push.
 Al massimo due giri; poi lascia la decisione all'utente.
 
 ## 7. Documentazione
 
-Solo con esito "OK per il merge": lancia il subagente `documentatore` con
+Solo con esito "OK per il merge": lancia il subagente `flusso-agenti:documentatore` (o `documentatore`, se il
+progetto ne ha uno suo) con
 il numero della PR e dell'issue. Aggiorna la documentazione (o dice che non
 serve) e commenta la PR. Se il progetto non ha documentazione da tenere
 allineata, salta questo punto.
